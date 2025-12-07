@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ビジョントレーニング</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <!-- Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- Google Fonts: Noto Sans JP -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700;900&display=swap');
+        
+        body {
+            font-family: 'Noto Sans JP', sans-serif;
+            background-color: #f0f9ff; /* sky-50 */
+            color: #1e293b; /* slate-800 */
+            overflow: hidden; /* スクロール防止 */
+            touch-action: manipulation;
+        }
+
+        /* アニメーション定義 */
+        @keyframes pop {
+            0% { transform: scale(0.9); opacity: 0; }
+            50% { transform: scale(1.05); }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .animate-pop {
+            animation: pop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+
+        @keyframes slide-in-left {
+            from { transform: translateX(-20px); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        .animate-slide-in {
+            animation: slide-in-left 0.5s ease-out forwards;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useCallback } = React;
+
+        // --- Icons ---
+        const Icon = ({ path, className, size = 24 }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+                {path}
+            </svg>
+        );
+        const Play = (props) => <Icon path={<polygon points="5 3 19 12 5 21 5 3"></polygon>} {...props} />;
+        const ArrowLeft = (props) => <Icon path={<><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></>} {...props} />;
+        const RefreshCw = (props) => <Icon path={<><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></>} {...props} />;
+        const Trophy = (props) => <Icon path={<><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></>} {...props} />;
+        const Trash2 = (props) => <Icon path={<><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></>} {...props} />;
+        const Pause = (props) => <Icon path={<><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></>} {...props} />;
+
+        // --- Config ---
+        const MAX_LEVEL = 5;
+        const LEVEL_CONFIG = {
+            1: { size: 3, label: '3x3 (初級)' },
+            2: { size: 4, label: '4x4 (中級)' },
+            3: { size: 5, label: '5x5 (上級)' },
+            4: { size: 6, label: '6x6 (超人)' },
+            5: { size: 7, label: '7x7 (神業)' },
+        };
+
+        // --- App Component ---
+        function App() {
+            const [screen, setScreen] = useState('title'); // 'title' | 'game'
+            const [userData, setUserData] = useState({
+                unlockedLevel: 1,
+                bestTimes: {},
+                savedSession: null,
+            });
+
+            useEffect(() => {
+                const saved = localStorage.getItem('vision-trainer-cb-v1');
+                if (saved) {
+                    try { setUserData(JSON.parse(saved)); } catch (e) {}
+                }
+            }, []);
+
+            const saveUserData = (newData) => {
+                setUserData(newData);
+                localStorage.setItem('vision-trainer-cb-v1', JSON.stringify(newData));
+            };
+
+            const handleClearData = () => {
+                if (confirm('すべての記録を消去しますか？（元に戻せません）')) {
+                    const resetData = { unlockedLevel: 1, bestTimes: {}, savedSession: null };
+                    saveUserData(resetData);
+                }
+            };
+
+            // レベルごとの記録削除
+            const handleDeleteLevelData = (level) => {
+                if (confirm(`Lv.${level} の記録を消去しますか？`)) {
+                    const newBestTimes = { ...userData.bestTimes };
+                    delete newBestTimes[level];
+                    saveUserData({
+                        ...userData,
+                        bestTimes: newBestTimes
+                    });
+                }
+            };
+
+            return (
+                <div className="h-screen w-screen flex flex-col bg-slate-50 overflow-hidden">
+                    {screen === 'title' && (
+                        <TitleScreen 
+                            userData={userData} 
+                            onStart={() => setScreen('game')}
+                            onClearData={handleClearData}
+                            onDeleteLevelData={handleDeleteLevelData}
+                        />
+                    )}
+                    {screen === 'game' && (
+                        <GameScreen 
+                            userData={userData} 
+                            onSaveData={saveUserData} 
+                            onBack={() => setScreen('title')}
+                        />
+                    )}
+                </div>
+            );
+        }
+
+        // --- Title Screen (横長対応) ---
+        function TitleScreen({ userData, onStart, onClearData, onDeleteLevelData }) {
+            const hasSave = userData.savedSession && !userData.savedSession.isFinished;
+
+            return (
+                <div className="flex-1 flex items-center justify-center p-8 bg-blue-50">
+                    <div className="max-w-5xl w-full flex flex-col md:flex-row gap-12 items-center justify-center animate-pop">
+                        
+                        {/* Left: Title & Main Action */}
+                        <div className="flex-1 text-center md:text-left space-y-8">
+                            <div>
+                                <h1 className="text-4xl md:text-6xl font-black text-blue-600 mb-2">ビジョントレーニング</h1>
+                                <p className="text-slate-500 text-lg font-bold">目のジャンプ力を鍛える数字タッチゲーム</p>
+                            </div>
+
+                            <div className="space-y-4">
+                                {hasSave ? (
+                                    <button 
+                                        onClick={onStart}
+                                        className="w-full md:w-auto px-8 py-5 bg-gradient-to-r from-orange-400 to-red-500 text-white rounded-2xl shadow-xl hover:scale-105 transition-transform flex items-center justify-center gap-4 text-2xl font-bold animate-pulse"
+                                    >
+                                        <Play className="text-white" size={32} />
+                                        <div className="text-left">
+                                            <div className="leading-none">続きから遊ぶ</div>
+                                            <div className="text-sm font-normal opacity-90 mt-1">Lv.{userData.savedSession.level} の途中</div>
+                                        </div>
+                                    </button>
+                                ) : (
+                                    <button 
+                                        onClick={onStart}
+                                        className="w-full md:w-auto px-12 py-6 bg-blue-600 text-white rounded-2xl shadow-xl hover:bg-blue-700 hover:scale-105 transition-transform flex items-center justify-center gap-3 text-3xl font-bold"
+                                    >
+                                        <Play className="text-white" size={40} />
+                                        スタート
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Right: Stats & Info */}
+                        <div className="flex-1 w-full max-w-md bg-white p-6 rounded-3xl shadow-lg border border-slate-100">
+                            <div className="flex justify-between items-center mb-4">
+                                <h2 className="text-xl font-bold text-slate-700 flex items-center gap-2">
+                                    <Trophy className="text-yellow-500" />
+                                    ベストタイム
+                                </h2>
+                                <span className="bg-blue-100 text-blue-800 text-xs font-bold px-2 py-1 rounded">到達 Lv.{userData.unlockedLevel}</span>
+                            </div>
+                            
+                            <div className="space-y-2 mb-6">
+                                {[1, 2, 3, 4, 5].map(lvl => (
+                                    <div key={lvl} className={`flex justify-between items-center p-2 rounded-lg group ${userData.unlockedLevel >= lvl ? 'bg-slate-50' : 'opacity-40'}`}>
+                                        <span className="font-bold text-slate-600 text-sm">Lv.{lvl} {LEVEL_CONFIG[lvl].label.split(' ')[0]}</span>
+                                        <div className="flex items-center gap-3">
+                                            <span className="font-mono font-bold text-blue-600">
+                                                {userData.bestTimes[lvl] ? userData.bestTimes[lvl].toFixed(2) + 's' : '--'}
+                                            </span>
+                                            {/* レベルごとの削除ボタン（記録がある場合のみ表示） */}
+                                            {userData.bestTimes[lvl] && (
+                                                <button 
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onDeleteLevelData(lvl);
+                                                    }}
+                                                    className="text-slate-300 hover:text-red-500 transition-colors p-1"
+                                                    title="このレベルの記録を消す"
+                                                >
+                                                    <Trash2 size={16} />
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+
+                            <div className="border-t pt-4 text-center">
+                                <button onClick={onClearData} className="text-slate-400 hover:text-red-500 text-xs flex items-center justify-center gap-1 mx-auto transition-colors">
+                                    <Trash2 size={14} /> すべての記録を消す
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // --- Game Screen (左右分割レイアウト) ---
+        function GameScreen({ userData, onSaveData, onBack }) {
+            // State initialization (same logic as before)
+            const [level, setLevel] = useState(userData.unlockedLevel);
+            const [numbers, setNumbers] = useState([]);
+            const [nextTarget, setNextTarget] = useState(1);
+            const [status, setStatus] = useState('ready'); // ready, playing, finished
+            const [displayTime, setDisplayTime] = useState("0.00");
+            
+            const startTimeRef = useRef(0);
+            const accumulatedTimeRef = useRef(0);
+            const timerIntervalRef = useRef(null);
+
+            // Level Initializer
+            const initLevel = useCallback((targetLevel, savedState) => {
+                if (savedState) {
+                    setLevel(savedState.level);
+                    setNumbers(savedState.numbers);
+                    setNextTarget(savedState.nextTarget);
+                    accumulatedTimeRef.current = savedState.elapsedTime;
+                    setDisplayTime(savedState.elapsedTime.toFixed(2));
+                    setStatus('ready');
+                } else {
+                    setLevel(targetLevel);
+                    const config = LEVEL_CONFIG[targetLevel];
+                    const count = config.size * config.size;
+                    const nums = Array.from({ length: count }, (_, i) => i + 1);
+                    // Shuffle
+                    for (let i = nums.length - 1; i > 0; i--) {
+                        const j = Math.floor(Math.random() * (i + 1));
+                        [nums[i], nums[j]] = [nums[j], nums[i]];
+                    }
+                    setNumbers(nums);
+                    setNextTarget(1);
+                    accumulatedTimeRef.current = 0;
+                    setDisplayTime("0.00");
+                    setStatus('ready');
+                }
+            }, []);
+
+            // Initial Load
+            useEffect(() => {
+                if (userData.savedSession) {
+                    initLevel(userData.savedSession.level, userData.savedSession);
+                } else {
+                    initLevel(userData.unlockedLevel);
+                }
+            }, []);
+
+            // Timer Logic
+            const startTimer = () => {
+                setStatus('playing');
+                startTimeRef.current = Date.now();
+                if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+                timerIntervalRef.current = window.setInterval(() => {
+                    const now = Date.now();
+                    const currentElapsed = (now - startTimeRef.current) / 1000;
+                    setDisplayTime((accumulatedTimeRef.current + currentElapsed).toFixed(2));
+                }, 30);
+            };
+
+            const stopTimer = () => {
+                if (timerIntervalRef.current) {
+                    clearInterval(timerIntervalRef.current);
+                    const now = Date.now();
+                    accumulatedTimeRef.current += (now - startTimeRef.current) / 1000;
+                }
+            };
+
+            const saveProgress = (finished = false) => {
+                let currentTotal = accumulatedTimeRef.current;
+                if (status === 'playing') {
+                    currentTotal += (Date.now() - startTimeRef.current) / 1000;
+                }
+                const session = finished ? null : {
+                    level, numbers, nextTarget, elapsedTime: currentTotal, isFinished: false
+                };
+                onSaveData({ ...userData, savedSession: session });
+            };
+
+            const handleNumberClick = (num) => {
+                if (status !== 'playing') return;
+                if (num === nextTarget) {
+                    const newTarget = nextTarget + 1;
+                    setNextTarget(newTarget);
+                    if (num === numbers.length) {
+                        handleFinish();
+                    } else {
+                        // Autosave logic (simplified for perf)
+                        const now = Date.now();
+                        const currentElapsed = (now - startTimeRef.current) / 1000;
+                        const session = {
+                            level, numbers, nextTarget: newTarget, 
+                            elapsedTime: accumulatedTimeRef.current + currentElapsed, isFinished: false
+                        };
+                        onSaveData({ ...userData, savedSession: session });
+                    }
+                }
+            };
+
+            const handleFinish = () => {
+                stopTimer();
+                setStatus('finished');
+                const finalTime = accumulatedTimeRef.current;
+                
+                const newBestTimes = { ...userData.bestTimes };
+                if (finalTime < (newBestTimes[level] || Infinity)) {
+                    newBestTimes[level] = finalTime;
+                }
+                
+                let newUnlocked = userData.unlockedLevel;
+                if (level === userData.unlockedLevel && level < MAX_LEVEL) {
+                    newUnlocked = level + 1;
+                }
+
+                onSaveData({ unlockedLevel: newUnlocked, bestTimes: newBestTimes, savedSession: null });
+            };
+
+            // Cleanup & Back
+            useEffect(() => () => { if (timerIntervalRef.current) clearInterval(timerIntervalRef.current); }, []);
+            
+            const handleBack = () => {
+                stopTimer();
+                if (status === 'playing') saveProgress(false);
+                onBack();
+            };
+
+            const handleRetry = () => {
+                 onSaveData({...userData, savedSession: null});
+                 initLevel(level);
+            };
+
+            const handleNextLevel = () => {
+                onSaveData({...userData, savedSession: null});
+                initLevel(level + 1);
+            };
+
+            // Grid Layout
+            const config = LEVEL_CONFIG[level];
+            const getGridCols = (size) => {
+                const map = { 3:'grid-cols-3', 4:'grid-cols-4', 5:'grid-cols-5', 6:'grid-cols-6', 7:'grid-cols-7' };
+                return map[size] || 'grid-cols-3';
+            };
+
+            return (
+                <div className="h-full w-full flex flex-row p-4 gap-4 animate-slide-in">
+                    
+                    {/* Left Sidebar: Info & Controls (Width 25-30%) */}
+                    <div className="w-1/4 min-w-[220px] max-w-xs flex flex-col gap-4">
+                        {/* Header / Back */}
+                        <div className="bg-white p-3 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between">
+                            <button onClick={handleBack} className="p-2 hover:bg-slate-100 rounded-full text-slate-500 transition-colors">
+                                <ArrowLeft size={24} />
+                            </button>
+                            <div className="font-bold text-slate-600">Lv.{level} {config.label}</div>
+                        </div>
+
+                        {/* Status Card */}
+                        <div className="bg-white p-6 rounded-3xl shadow-md border border-slate-100 flex-1 flex flex-col items-center justify-center gap-6">
+                            <div className="text-center w-full">
+                                <div className="text-xs font-bold text-slate-400 mb-1">TIME</div>
+                                <div className="text-4xl font-mono font-black text-slate-700 bg-slate-50 rounded-xl py-2 w-full">
+                                    {displayTime}
+                                </div>
+                            </div>
+                            
+                            <div className="w-full h-px bg-slate-100"></div>
+
+                            <div className="text-center w-full">
+                                <div className="text-xs font-bold text-slate-400 mb-1">NEXT</div>
+                                <div className="text-6xl font-black text-blue-600">
+                                    {status === 'finished' ? 'OK' : nextTarget}
+                                </div>
+                            </div>
+
+                            {/* Level Switcher (Mini) */}
+                            {status !== 'playing' && (
+                                <div className="flex flex-wrap gap-1 justify-center mt-4">
+                                    {[1,2,3,4,5].map(l => (
+                                        <button 
+                                            key={l}
+                                            onClick={() => {
+                                                if(l > userData.unlockedLevel) return;
+                                                onSaveData({...userData, savedSession: null});
+                                                initLevel(l);
+                                            }}
+                                            disabled={l > userData.unlockedLevel}
+                                            className={`w-8 h-8 rounded-lg text-xs font-bold ${level === l ? 'bg-blue-600 text-white' : l > userData.unlockedLevel ? 'bg-slate-100 text-slate-300' : 'bg-slate-100 text-slate-600 hover:bg-blue-100'}`}
+                                        >
+                                            {l}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Right Main Area: Game Grid (Fill Remaining) */}
+                    <div className="flex-1 bg-white rounded-3xl shadow-lg border border-slate-200 relative overflow-hidden flex items-center justify-center p-4">
+                        
+                        {/* Overlay Screens */}
+                        {status !== 'playing' && (
+                            <div className="absolute inset-0 z-10 bg-white/90 backdrop-blur-sm flex items-center justify-center animate-pop">
+                                {status === 'finished' ? (
+                                    <div className="text-center">
+                                        <Trophy className="mx-auto text-yellow-400 mb-4" size={80} />
+                                        <h2 className="text-4xl font-black text-slate-800 mb-2">クリア！</h2>
+                                        <p className="text-2xl font-mono text-slate-600 mb-8">{displayTime}秒</p>
+                                        <div className="flex gap-4">
+                                            <button onClick={handleRetry} className="px-8 py-3 rounded-xl bg-slate-200 text-slate-700 font-bold hover:bg-slate-300 flex items-center gap-2">
+                                                <RefreshCw size={20} /> もう一度
+                                            </button>
+                                            {level < MAX_LEVEL ? (
+                                                <button onClick={handleNextLevel} className="px-8 py-3 rounded-xl bg-blue-600 text-white font-bold hover:bg-blue-700 shadow-lg flex items-center gap-2">
+                                                    次へ <ArrowLeft size={20} className="rotate-180" />
+                                                </button>
+                                            ) : (
+                                                <span className="px-6 py-3 bg-yellow-100 text-yellow-800 rounded-xl font-bold">全レベルクリア！</span>
+                                            )}
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className="text-center">
+                                        <button 
+                                            onClick={startTimer}
+                                            className="group bg-blue-500 hover:bg-blue-600 text-white rounded-full p-8 shadow-2xl transition-all hover:scale-105 active:scale-95"
+                                        >
+                                            <Play size={64} fill="currentColor" className="ml-2 group-hover:scale-110 transition-transform" />
+                                        </button>
+                                        <p className="mt-6 text-xl font-bold text-slate-500">
+                                            {userData.savedSession && nextTarget > 1 ? '続きから再開' : 'スタート'}
+                                        </p>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* Game Grid - Aspect Ratio Conserved */}
+                        <div className={`h-full aspect-square max-h-full grid ${getGridCols(config.size)} gap-2 md:gap-3 content-center`}>
+                            {numbers.map((num) => {
+                                const isClicked = num < nextTarget;
+                                
+                                // レスポンシブな文字サイズ (改良: レベル1,2はさらに大きく)
+                                let textSize = 'text-2xl'; // Default small
+                                if (config.size <= 4) { // Lv 1, 2
+                                    textSize = 'text-4xl md:text-7xl'; 
+                                } else if (config.size === 5) { // Lv 3
+                                    textSize = 'text-3xl md:text-5xl';
+                                } else { // Lv 4, 5
+                                    textSize = 'text-2xl md:text-4xl';
+                                }
+                                
+                                return (
+                                    <button
+                                        key={num}
+                                        onClick={() => handleNumberClick(num)}
+                                        disabled={isClicked}
+                                        className={`
+                                            relative w-full h-full rounded-xl md:rounded-2xl shadow-sm border-b-4 font-black transition-all duration-75
+                                            flex items-center justify-center ${textSize}
+                                            ${isClicked 
+                                                ? 'bg-slate-100 border-slate-100 text-slate-200 scale-95' 
+                                                : 'bg-blue-50 border-blue-200 text-blue-900 active:translate-y-1 active:border-b-0 hover:bg-blue-100'}
+                                        `}
+                                    >
+                                        {num}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
